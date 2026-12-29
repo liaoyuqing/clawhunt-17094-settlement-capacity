@@ -1,0 +1,635 @@
+diff --git a/internal/settle/engine.go b/internal/settle/engine.go
+index 7232902..abc98e7 100644
+--- a/internal/settle/engine.go
++++ b/internal/settle/engine.go
+@@ -2,14 +2,31 @@ package settle
+ 
+ import (
+ 	"context"
++	"crypto/sha256"
+ 	"database/sql"
++	"encoding/hex"
++	"math"
++
++	"github.com/lib/pq"
+ 
+ 	"example.com/settlement/internal/model"
+ 	"example.com/settlement/internal/store"
+ )
+ 
++// advisoryLockKey serialises batch commits across processes so that anchor
++// heights stay dense and a batch id can never be committed twice.
++const advisoryLockKey int64 = 17094
++
+ type Engine struct {
+ 	DB *sql.DB
++
++	// Cached persistent state. It is reloaded whenever the anchor marker
++	// (number/max height of committed batches) changes, which happens when
++	// another process commits in between our batches.
++	state        *store.State
++	haveState    bool
++	markerCount  int64
++	markerHeight int64
+ }
+ 
+ type Outcome struct {
+@@ -17,57 +34,353 @@ type Outcome struct {
+ 	Receipts []model.Receipt
+ }
+ 
+-// ProcessBatch is the baseline: balances are moved amount-by-amount between
+-// the two parties without fees, nonce checks, freeze handling, anchoring,
+-// applied-tx tracking, idempotency or batched writes.
+-func (e *Engine) ProcessBatch(ctx context.Context, batch model.Batch) (*Outcome, error) {
+-	txs := batch.Txs
+-	receipts := make([]model.Receipt, len(txs))
+-	for i, tx := range txs {
+-		receipts[i] = model.Receipt{
+-			Seq: i, BatchID: batch.ID, TxID: tx.TxID, Asset: tx.Asset,
+-			Amount: tx.Amount, Fee: tx.Fee, From: tx.From, To: tx.To, Nonce: tx.Nonce,
++type appliedRow struct {
++	txID string
++	seq  int
++}
++
++func receiptFor(batchID string, seq int, t model.Tx) model.Receipt {
++	return model.Receipt{
++		Seq: seq, BatchID: batchID, TxID: t.TxID, Asset: t.Asset,
++		Amount: t.Amount, Fee: t.Fee, From: t.From, To: t.To, Nonce: t.Nonce,
++	}
++}
++
++// MerkleRoot builds the root over receipt leaves in seq order. Odd nodes are
++// promoted unchanged to the next level. An empty input hashes the empty
++// byte string.
++func MerkleRoot(receipts []model.Receipt) string {
++	if len(receipts) == 0 {
++		sum := sha256.Sum256(nil)
++		return hex.EncodeToString(sum[:])
++	}
++	level := make([][sha256.Size]byte, len(receipts))
++	for i := range receipts {
++		level[i] = sha256.Sum256([]byte(receipts[i].Canonical()))
++	}
++	for len(level) > 1 {
++		next := make([][sha256.Size]byte, 0, (len(level)+1)/2)
++		for i := 0; i+1 < len(level); i += 2 {
++			var pair [2 * sha256.Size]byte
++			copy(pair[:sha256.Size], level[i][:])
++			copy(pair[sha256.Size:], level[i+1][:])
++			next = append(next, sha256.Sum256(pair[:]))
++		}
++		if len(level)%2 == 1 {
++			next = append(next, level[len(level)-1])
+ 		}
++		level = next
++	}
++	return hex.EncodeToString(level[0][:])
++}
++
++// classify returns the rejection status for a transaction that already passed
++// the duplicate check, or "" when the transaction applies. It never mutates
++// state.
++func classify(state *store.State, batchFrozen map[string]struct{}, t model.Tx) string {
++	// 2. INVALID_TX
++	if t.TxID == "" || t.From == "" || t.To == "" || t.From == t.To || t.From == model.Treasury ||
++		t.Asset < 0 || t.Asset >= model.NumAssets || t.Amount <= 0 || t.Fee < 0 || t.Nonce < 0 {
++		return model.StatusInvalid
+ 	}
+-	state, err := store.Load(ctx, e.DB)
++	if t.Amount > math.MaxInt64-t.Fee {
++		return model.StatusInvalid
++	}
++	// 3. UNKNOWN_ACCOUNT (the accounts table carries every known account).
++	if _, ok := state.LastNonce[t.From]; !ok {
++		return model.StatusUnknown
++	}
++	if _, ok := state.LastNonce[t.To]; !ok {
++		return model.StatusUnknown
++	}
++	// 4. ACCOUNT_FROZEN (batch-scoped first, then persistent).
++	if _, ok := batchFrozen[t.From]; ok {
++		return model.StatusFrozen
++	}
++	if _, ok := batchFrozen[t.To]; ok {
++		return model.StatusFrozen
++	}
++	if _, ok := state.Frozen[t.From]; ok {
++		return model.StatusFrozen
++	}
++	if _, ok := state.Frozen[t.To]; ok {
++		return model.StatusFrozen
++	}
++	// 5. NONCE_GAP / NONCE_REPLAY
++	expected := state.LastNonce[t.From] + 1
++	if t.Nonce > expected {
++		return model.StatusNonceGap
++	}
++	if t.Nonce < expected {
++		return model.StatusNonceReplay
++	}
++	// 6. INSUFFICIENT_FUNDS
++	if state.Balances[model.BalanceKey{Account: t.From, Asset: t.Asset}] < t.Amount+t.Fee {
++		return model.StatusInsufficient
++	}
++	return ""
++}
++
++// ProcessBatch evaluates every transaction in memory against a consistent
++// snapshot and then commits balances, nonce cursors, applied ids, the batch
++// row, the anchor and all receipts in one PostgreSQL transaction.
++func (e *Engine) ProcessBatch(ctx context.Context, batch model.Batch) (*Outcome, error) {
++	tx, err := e.DB.BeginTx(ctx, nil)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	applied := 0
+-	for i := range txs {
+-		tx := txs[i]
+-		r := &receipts[i]
+-		r.Status = model.StatusInvalid
+-		if tx.TxID == "" || tx.From == "" || tx.To == "" || tx.Amount <= 0 || tx.Asset < 0 || tx.Asset >= model.NumAssets {
+-			continue
++	finished := false
++	defer func() {
++		if !finished {
++			_ = tx.Rollback()
+ 		}
+-		k := model.BalanceKey{Account: tx.From, Asset: tx.Asset}
+-		if state.Balances[k] < tx.Amount {
+-			continue
++	}()
++
++	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1::bigint)", advisoryLockKey); err != nil {
++		return nil, err
++	}
++
++	var exists bool
++	if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM batches WHERE batch_id = $1)", batch.ID).Scan(&exists); err != nil {
++		return nil, err
++	}
++	if exists {
++		// Idempotent replay: no database change at all.
++		if err := tx.Rollback(); err != nil {
++			return nil, err
+ 		}
+-		if _, ok := state.Balances[model.BalanceKey{Account: tx.To, Asset: tx.Asset}]; !ok {
+-			continue
++		finished = true
++		receipts := make([]model.Receipt, len(batch.Txs))
++		for i, t := range batch.Txs {
++			r := receiptFor(batch.ID, i, t)
++			r.Status = model.StatusDuplicateBatch
++			receipts[i] = r
+ 		}
+-		state.Balances[k] -= tx.Amount
+-		state.Balances[model.BalanceKey{Account: tx.To, Asset: tx.Asset}] += tx.Amount
+-		if _, err := e.DB.ExecContext(ctx, "UPDATE balances SET amount = $1 WHERE account_id = $2 AND asset = $3", state.Balances[k], tx.From, tx.Asset); err != nil {
++		return &Outcome{
++			Summary: model.Summary{
++				BatchID: batch.ID, MerkleRoot: "", TxCount: len(batch.Txs),
++				Applied: 0, Rejected: len(batch.Txs), DuplicateBatch: true,
++			},
++			Receipts: receipts,
++		}, nil
++	}
++
++	var anchorCount, maxHeight int64
++	if err := tx.QueryRowContext(ctx, "SELECT count(*), COALESCE(max(height), 0) FROM anchors").Scan(&anchorCount, &maxHeight); err != nil {
++		return nil, err
++	}
++	if !e.haveState || anchorCount != e.markerCount || maxHeight != e.markerHeight {
++		st, err := store.LoadTx(ctx, tx)
++		if err != nil {
+ 			return nil, err
+ 		}
+-		if _, err := e.DB.ExecContext(ctx, "UPDATE balances SET amount = $1 WHERE account_id = $2 AND asset = $3", state.Balances[model.BalanceKey{Account: tx.To, Asset: tx.Asset}], tx.To, tx.Asset); err != nil {
++		e.state = st
++		e.haveState = true
++	} else {
++		frozen, err := store.LoadFrozenTx(ctx, tx)
++		if err != nil {
+ 			return nil, err
+ 		}
+-		r.Status = model.StatusApplied
+-		applied++
+-		if _, err := e.DB.ExecContext(ctx, "INSERT INTO receipts(batch_id, seq, tx_id, status, asset, amount, fee, from_account, to_account, nonce) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (batch_id, seq) DO UPDATE SET status = EXCLUDED.status",
+-			r.BatchID, r.Seq, r.TxID, r.Status, r.Asset, r.Amount, r.Fee, r.From, r.To, r.Nonce); err != nil {
+-			return nil, err
++		e.state.Frozen = frozen
++	}
++	state := e.state
++
++	frozenForBatch := make(map[string]struct{}, len(batch.Frozen))
++	for _, f := range batch.Frozen {
++		frozenForBatch[f] = struct{}{}
++	}
++
++	receipts := make([]model.Receipt, len(batch.Txs))
++	seen := make(map[string]struct{}, len(batch.Txs))
++	changed := make(map[model.BalanceKey]int64, len(batch.Txs))
++	nonceChanges := make(map[string]int64, len(batch.Txs))
++	appliedRows := make([]appliedRow, 0, len(batch.Txs))
++	appliedCount := 0
++
++	for i, t := range batch.Txs {
++		r := receiptFor(batch.ID, i, t)
++		receipts[i] = r
++
++		// 1. DUPLICATE_TX: applied in an earlier batch, or any earlier line
++		// of this batch (regardless of what that earlier line became).
++		if _, dup := state.Applied[t.TxID]; dup {
++			receipts[i].Status = model.StatusDuplicateTx
++			continue
+ 		}
++		if _, dup := seen[t.TxID]; dup {
++			receipts[i].Status = model.StatusDuplicateTx
++			continue
++		}
++		seen[t.TxID] = struct{}{}
++
++		status := classify(state, frozenForBatch, t)
++		if status != "" {
++			receipts[i].Status = status
++			continue
++		}
++
++		// 7. APPLIED
++		fromKey := model.BalanceKey{Account: t.From, Asset: t.Asset}
++		state.Balances[fromKey] -= t.Amount + t.Fee
++		changed[fromKey] = state.Balances[fromKey]
++
++		toKey := model.BalanceKey{Account: t.To, Asset: t.Asset}
++		state.Balances[toKey] += t.Amount
++		changed[toKey] = state.Balances[toKey]
++
++		if t.Fee != 0 {
++			treasuryKey := model.BalanceKey{Account: model.Treasury, Asset: t.Asset}
++			state.Balances[treasuryKey] += t.Fee
++			changed[treasuryKey] = state.Balances[treasuryKey]
++		}
++
++		state.LastNonce[t.From] = t.Nonce
++		nonceChanges[t.From] = t.Nonce
++		state.Applied[t.TxID] = struct{}{}
++		appliedRows = append(appliedRows, appliedRow{txID: t.TxID, seq: i})
++		receipts[i].Status = model.StatusApplied
++		appliedCount++
++	}
++
++	root := MerkleRoot(receipts)
++
++	if err := writeReceipts(ctx, tx, receipts); err != nil {
++		return nil, err
++	}
++	if err := writeApplied(ctx, tx, batch.ID, appliedRows); err != nil {
++		return nil, err
++	}
++	if err := writeBalances(ctx, tx, changed); err != nil {
++		return nil, err
++	}
++	if err := writeNonces(ctx, tx, nonceChanges); err != nil {
++		return nil, err
++	}
++	if _, err := tx.ExecContext(ctx,
++		"INSERT INTO batches(batch_id, merkle_root, tx_count, applied_count, rejected_count) VALUES ($1,$2,$3,$4,$5)",
++		batch.ID, root, len(receipts), appliedCount, len(receipts)-appliedCount); err != nil {
++		return nil, err
+ 	}
+-	if _, err := e.DB.ExecContext(ctx, "INSERT INTO batches(batch_id, merkle_root, tx_count, applied_count, rejected_count) VALUES ($1, $2, $3, $4, $5)", batch.ID, "", len(txs), applied, len(txs)-applied); err != nil {
++	if _, err := tx.ExecContext(ctx,
++		"INSERT INTO anchors(height, batch_id, merkle_root) VALUES ($1,$2,$3)",
++		maxHeight+1, batch.ID, root); err != nil {
+ 		return nil, err
+ 	}
++
++	if err := tx.Commit(); err != nil {
++		return nil, err
++	}
++	finished = true
++
++	e.markerCount = anchorCount + 1
++	e.markerHeight = maxHeight + 1
++
+ 	return &Outcome{
+-		Summary:  model.Summary{BatchID: batch.ID, TxCount: len(txs), Applied: applied, Rejected: len(txs) - applied},
++		Summary: model.Summary{
++			BatchID: batch.ID, MerkleRoot: root, TxCount: len(receipts),
++			Applied: appliedCount, Rejected: len(receipts) - appliedCount,
++			DuplicateBatch: false,
++		},
+ 		Receipts: receipts,
+ 	}, nil
+ }
++
++func writeReceipts(ctx context.Context, tx *sql.Tx, receipts []model.Receipt) error {
++	if len(receipts) == 0 {
++		return nil
++	}
++	stmt, err := tx.PrepareContext(ctx, pq.CopyIn("receipts",
++		"batch_id", "seq", "tx_id", "status", "asset", "amount", "fee", "from_account", "to_account", "nonce"))
++	if err != nil {
++		return err
++	}
++	for i := range receipts {
++		r := &receipts[i]
++		if _, err := stmt.ExecContext(ctx, r.BatchID, r.Seq, r.TxID, r.Status, r.Asset, r.Amount, r.Fee, r.From, r.To, r.Nonce); err != nil {
++			stmt.Close()
++			return err
++		}
++	}
++	if _, err := stmt.ExecContext(ctx); err != nil {
++		stmt.Close()
++		return err
++	}
++	return stmt.Close()
++}
++
++func writeApplied(ctx context.Context, tx *sql.Tx, batchID string, rows []appliedRow) error {
++	if len(rows) == 0 {
++		return nil
++	}
++	stmt, err := tx.PrepareContext(ctx, pq.CopyIn("applied_txs", "tx_id", "batch_id", "seq"))
++	if err != nil {
++		return err
++	}
++	for _, r := range rows {
++		if _, err := stmt.ExecContext(ctx, r.txID, batchID, r.seq); err != nil {
++			stmt.Close()
++			return err
++		}
++	}
++	if _, err := stmt.ExecContext(ctx); err != nil {
++		stmt.Close()
++		return err
++	}
++	return stmt.Close()
++}
++
++func writeBalances(ctx context.Context, tx *sql.Tx, changed map[model.BalanceKey]int64) error {
++	if len(changed) == 0 {
++		return nil
++	}
++	if _, err := tx.ExecContext(ctx, "CREATE TEMP TABLE tmp_bal(account_id text NOT NULL, asset smallint NOT NULL, amount bigint NOT NULL) ON COMMIT DROP"); err != nil {
++		return err
++	}
++	stmt, err := tx.PrepareContext(ctx, pq.CopyIn("tmp_bal", "account_id", "asset", "amount"))
++	if err != nil {
++		return err
++	}
++	for k, v := range changed {
++		if _, err := stmt.ExecContext(ctx, k.Account, int16(k.Asset), v); err != nil {
++			stmt.Close()
++			return err
++		}
++	}
++	if _, err := stmt.ExecContext(ctx); err != nil {
++		stmt.Close()
++		return err
++	}
++	if err := stmt.Close(); err != nil {
++		return err
++	}
++	_, err = tx.ExecContext(ctx, "INSERT INTO balances(account_id, asset, amount) SELECT account_id, asset, amount FROM tmp_bal ON CONFLICT (account_id, asset) DO UPDATE SET amount = EXCLUDED.amount")
++	return err
++}
++
++func writeNonces(ctx context.Context, tx *sql.Tx, changed map[string]int64) error {
++	if len(changed) == 0 {
++		return nil
++	}
++	if _, err := tx.ExecContext(ctx, "CREATE TEMP TABLE tmp_nonce(account_id text NOT NULL, last_nonce bigint NOT NULL) ON COMMIT DROP"); err != nil {
++		return err
++	}
++	stmt, err := tx.PrepareContext(ctx, pq.CopyIn("tmp_nonce", "account_id", "last_nonce"))
++	if err != nil {
++		return err
++	}
++	for id, n := range changed {
++		if _, err := stmt.ExecContext(ctx, id, n); err != nil {
++			stmt.Close()
++			return err
++		}
++	}
++	if _, err := stmt.ExecContext(ctx); err != nil {
++		stmt.Close()
++		return err
++	}
++	if err := stmt.Close(); err != nil {
++		return err
++	}
++	_, err = tx.ExecContext(ctx, "UPDATE accounts a SET last_nonce = t.last_nonce FROM tmp_nonce t WHERE a.account_id = t.account_id")
++	return err
++}
+diff --git a/internal/store/pg.go b/internal/store/pg.go
+index 1a10290..593afa5 100644
+--- a/internal/store/pg.go
++++ b/internal/store/pg.go
+@@ -6,7 +6,7 @@ import (
+ 	"fmt"
+ 	"time"
+ 
+-	_ "github.com/lib/pq"
++	"github.com/lib/pq"
+ 
+ 	"example.com/settlement/internal/model"
+ )
+@@ -80,31 +80,68 @@ func Migrate(ctx context.Context, db *sql.DB) error {
+ 
+ func AccountID(i int) string { return fmt.Sprintf("acct-%06d", i) }
+ 
+-// Seed loads accounts and balances one row at a time.
++// Seed resets every table and bulk-loads the deterministic genesis state in a
++// single transaction using COPY streams.
+ func Seed(ctx context.Context, db *sql.DB, accounts int, balance int64) error {
+-	if _, err := db.ExecContext(ctx, "TRUNCATE receipts, applied_txs, anchors, batches, frozen_accounts, balances, accounts"); err != nil {
++	tx, err := db.BeginTx(ctx, nil)
++	if err != nil {
++		return err
++	}
++	defer tx.Rollback()
++
++	if _, err := tx.ExecContext(ctx, "TRUNCATE receipts, applied_txs, anchors, batches, frozen_accounts, balances, accounts"); err != nil {
++		return err
++	}
++
++	accStmt, err := tx.PrepareContext(ctx, pq.CopyIn("accounts", "account_id", "last_nonce"))
++	if err != nil {
+ 		return err
+ 	}
+ 	for i := 1; i <= accounts; i++ {
+-		id := AccountID(i)
+-		if _, err := db.ExecContext(ctx, "INSERT INTO accounts(account_id, last_nonce) VALUES ($1, -1)", id); err != nil {
++		if _, err := accStmt.ExecContext(ctx, AccountID(i), int64(-1)); err != nil {
++			accStmt.Close()
+ 			return err
+ 		}
++	}
++	if _, err := accStmt.ExecContext(ctx, model.Treasury, int64(-1)); err != nil {
++		accStmt.Close()
++		return err
++	}
++	if _, err := accStmt.ExecContext(ctx); err != nil {
++		accStmt.Close()
++		return err
++	}
++	if err := accStmt.Close(); err != nil {
++		return err
++	}
++
++	balStmt, err := tx.PrepareContext(ctx, pq.CopyIn("balances", "account_id", "asset", "amount"))
++	if err != nil {
++		return err
++	}
++	for i := 1; i <= accounts; i++ {
++		id := AccountID(i)
+ 		for a := 0; a < model.NumAssets; a++ {
+-			if _, err := db.ExecContext(ctx, "INSERT INTO balances(account_id, asset, amount) VALUES ($1, $2, $3)", id, a, balance); err != nil {
++			if _, err := balStmt.ExecContext(ctx, id, int16(a), balance); err != nil {
++				balStmt.Close()
+ 				return err
+ 			}
+ 		}
+ 	}
+-	if _, err := db.ExecContext(ctx, "INSERT INTO accounts(account_id, last_nonce) VALUES ($1, -1)", model.Treasury); err != nil {
+-		return err
+-	}
+ 	for a := 0; a < model.NumAssets; a++ {
+-		if _, err := db.ExecContext(ctx, "INSERT INTO balances(account_id, asset, amount) VALUES ($1, $2, 0)", model.Treasury, a); err != nil {
++		if _, err := balStmt.ExecContext(ctx, model.Treasury, int16(a), int64(0)); err != nil {
++			balStmt.Close()
+ 			return err
+ 		}
+ 	}
+-	return nil
++	if _, err := balStmt.ExecContext(ctx); err != nil {
++		balStmt.Close()
++		return err
++	}
++	if err := balStmt.Close(); err != nil {
++		return err
++	}
++	return tx.Commit()
+ }
+ 
+ func Freeze(ctx context.Context, db *sql.DB, account string) error {
+@@ -119,14 +156,30 @@ type State struct {
+ 	Frozen    map[string]struct{}
+ }
+ 
++type querier interface {
++	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
++}
++
++// Load reads the full persistent state through db (used by dump).
+ func Load(ctx context.Context, db *sql.DB) (*State, error) {
++	return loadState(ctx, db)
++}
++
++// LoadTx reads the full persistent state inside an existing transaction so
++// the snapshot is consistent with the advisory lock taken by the caller.
++func LoadTx(ctx context.Context, tx *sql.Tx) (*State, error) {
++	return loadState(ctx, tx)
++}
++
++func loadState(ctx context.Context, q querier) (*State, error) {
+ 	s := &State{
+ 		LastNonce: make(map[string]int64),
+ 		Balances:  make(map[model.BalanceKey]int64),
+ 		Applied:   make(map[string]struct{}),
+ 		Frozen:    make(map[string]struct{}),
+ 	}
+-	rows, err := db.QueryContext(ctx, "SELECT account_id, last_nonce FROM accounts")
++
++	rows, err := q.QueryContext(ctx, "SELECT account_id, last_nonce FROM accounts")
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -139,8 +192,13 @@ func Load(ctx context.Context, db *sql.DB) (*State, error) {
+ 		}
+ 		s.LastNonce[id] = n
+ 	}
++	if err := rows.Err(); err != nil {
++		rows.Close()
++		return nil, err
++	}
+ 	rows.Close()
+-	rows, err = db.QueryContext(ctx, "SELECT account_id, asset, amount FROM balances")
++
++	rows, err = q.QueryContext(ctx, "SELECT account_id, asset, amount FROM balances")
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -154,8 +212,13 @@ func Load(ctx context.Context, db *sql.DB) (*State, error) {
+ 		}
+ 		s.Balances[model.BalanceKey{Account: id, Asset: int(a)}] = v
+ 	}
++	if err := rows.Err(); err != nil {
++		rows.Close()
++		return nil, err
++	}
+ 	rows.Close()
+-	rows, err = db.QueryContext(ctx, "SELECT tx_id FROM applied_txs")
++
++	rows, err = q.QueryContext(ctx, "SELECT tx_id FROM applied_txs")
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -167,8 +230,29 @@ func Load(ctx context.Context, db *sql.DB) (*State, error) {
+ 		}
+ 		s.Applied[id] = struct{}{}
+ 	}
++	if err := rows.Err(); err != nil {
++		rows.Close()
++		return nil, err
++	}
+ 	rows.Close()
+-	rows, err = db.QueryContext(ctx, "SELECT account_id FROM frozen_accounts")
++
++	frozen, err := loadFrozen(ctx, q)
++	if err != nil {
++		return nil, err
++	}
++	s.Frozen = frozen
++	return s, nil
++}
++
++// LoadFrozenTx reloads only the frozen set; it is cheap and may change
++// independently of committed batches (the freeze command).
++func LoadFrozenTx(ctx context.Context, tx *sql.Tx) (map[string]struct{}, error) {
++	return loadFrozen(ctx, tx)
++}
++
++func loadFrozen(ctx context.Context, q querier) (map[string]struct{}, error) {
++	out := make(map[string]struct{})
++	rows, err := q.QueryContext(ctx, "SELECT account_id FROM frozen_accounts")
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -178,10 +262,14 @@ func Load(ctx context.Context, db *sql.DB) (*State, error) {
+ 			rows.Close()
+ 			return nil, err
+ 		}
+-		s.Frozen[id] = struct{}{}
++		out[id] = struct{}{}
++	}
++	if err := rows.Err(); err != nil {
++		rows.Close()
++		return nil, err
+ 	}
+ 	rows.Close()
+-	return s, nil
++	return out, nil
+ }
+ 
+ type BatchRow struct {
+@@ -194,7 +282,7 @@ type BatchRow struct {
+ }
+ 
+ func ListBatches(ctx context.Context, db *sql.DB) ([]BatchRow, error) {
+-	rows, err := db.QueryContext(ctx, "SELECT b.batch_id, b.merkle_root, b.tx_count, b.applied_count, b.rejected_count, COALESCE(a.height, 0) FROM batches b LEFT JOIN anchors a ON a.batch_id = b.batch_id ORDER BY b.committed_at")
++	rows, err := db.QueryContext(ctx, "SELECT b.batch_id, b.merkle_root, b.tx_count, b.applied_count, b.rejected_count, COALESCE(a.height, 0) FROM batches b LEFT JOIN anchors a ON a.batch_id = b.batch_id ORDER BY COALESCE(a.height, 2147483647), b.committed_at, b.batch_id")
+ 	if err != nil {
+ 		return nil, err
+ 	}

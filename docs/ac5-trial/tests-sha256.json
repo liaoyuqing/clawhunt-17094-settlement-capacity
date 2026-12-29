@@ -1,0 +1,8 @@
+{
+  "recorded_at": "2026-12-29T14:02:07.022Z",
+  "root": "tests",
+  "files": {
+    "test.sh": "3c626820bc72f72630e893c0ff4156d59c78977ec170e24ba69cf07edee46e1d",
+    "verifier.py": "0e9b3e760498d307bc082c61bb1c88ba5cfc49943ab130c1621977326a987948"
+  }
+}

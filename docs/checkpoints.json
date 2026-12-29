@@ -1,0 +1,244 @@
+{
+  "anchor": "2026-12-29T12:00:00Z",
+  "horizon_hours": 72,
+  "milestones": [
+    {
+      "id": "M0",
+      "name": "Recon, specification and reproducible skeleton",
+      "window": {
+        "start_h": 0,
+        "end_h": 6
+      },
+      "deps": [],
+      "subtasks": [
+        "read REQUIREMENT, bid report and sibling Harbor conventions",
+        "vendor lib/pq and pin Go 1.22 module",
+        "write baseline skeleton and CLI contract",
+        "build the single-container Go 1.22 + PostgreSQL 16 image"
+      ],
+      "checkpoint": {
+        "commands": [
+          "docker build -t settlement17094-env:local environment",
+          "python3 -m py_compile tests/verifier.py scripts/grade.py scripts/run_mutations.py docs/check_trace.py"
+        ],
+        "expected": [
+          "image builds; go1.22.12, PostgreSQL 16.16 and Python 3.11 report versions",
+          "all Python entry points compile"
+        ],
+        "evidence": [
+          "instruction.md",
+          "environment/Dockerfile",
+          "environment/settlement/go.mod",
+          "docs/evidence/ac1-build.log"
+        ]
+      },
+      "ac": [
+        "AC1",
+        "AC6"
+      ],
+      "token_budget": 60000,
+      "wait_seconds": 120
+    },
+    {
+      "id": "M1",
+      "name": "Correct settlement semantics and Merkle oracle",
+      "window": {
+        "start_h": 6,
+        "end_h": 18
+      },
+      "deps": [
+        "M0"
+      ],
+      "subtasks": [
+        "status precedence and integer rules",
+        "fee debit/credit, nonce cursor, freeze sources",
+        "Merkle leaf/pair/promotion and empty-batch root",
+        "independent Python oracle"
+      ],
+      "checkpoint": {
+        "commands": [
+          "python scripts/grade.py --variant reference --no-build --log docs/evidence/ac2-reference.log"
+        ],
+        "expected": [
+          "reference passes all 11 checks, reward=1",
+          "functional checks cover netting, boundaries, nonces, freezes, idempotency, Merkle and priority"
+        ],
+        "evidence": [
+          "solution/reference/internal/settle/engine.go",
+          "solution/reference/internal/merkle/merkle.go",
+          "solution/reference/internal/model/model.go",
+          "tests/verifier.py",
+          "docs/evidence/ac2-reference.log"
+        ]
+      },
+      "ac": [
+        "AC2"
+      ],
+      "token_budget": 140000,
+      "wait_seconds": 180
+    },
+    {
+      "id": "M2",
+      "name": "PostgreSQL batched persistence and capacity",
+      "window": {
+        "start_h": 18,
+        "end_h": 30
+      },
+      "deps": [
+        "M1"
+      ],
+      "subtasks": [
+        "schema, advisory lock and single-transaction batch commit",
+        "COPY into temp tables plus set-based DML",
+        "asynchronous receipt writer and ordered output",
+        "50,000 accounts / 100,000 tx capacity run measured"
+      ],
+      "checkpoint": {
+        "commands": [
+          "python scripts/grade.py --variant reference --no-build --log docs/evidence/ac2-reference.log",
+          "python scripts/grade.py --variant baseline --no-build --log docs/evidence/ac2-baseline.log"
+        ],
+        "expected": [
+          "seed <= 90 s, settle <= 120 s, commits <= 300, peak RSS <= 2048 MB",
+          "baseline reward=0; reference reward=1"
+        ],
+        "evidence": [
+          "solution/reference/internal/store/pg.go",
+          "docs/evidence/ac2-reference.log",
+          "docs/evidence/ac2-baseline.log"
+        ]
+      },
+      "ac": [
+        "AC1",
+        "AC2"
+      ],
+      "token_budget": 120000,
+      "wait_seconds": 120
+    },
+    {
+      "id": "M3",
+      "name": "Hidden grading suite and mutation testing",
+      "window": {
+        "start_h": 30,
+        "end_h": 42
+      },
+      "deps": [
+        "M2"
+      ],
+      "subtasks": [
+        "full verifier with independent simulator",
+        "19 single-point non-equivalent mutants",
+        "two-stage kill run (fast checks then capacity)",
+        "mutation report and JSONL"
+      ],
+      "checkpoint": {
+        "commands": [
+          "python scripts/run_mutations.py --check",
+          "python scripts/run_mutations.py --log docs/evidence/ac3-mutation-run.log"
+        ],
+        "expected": [
+          "all edit anchors match once",
+          "19/19 mutants killed; capacity-only mutants killed by the capacity stage"
+        ],
+        "evidence": [
+          "scripts/run_mutations.py",
+          "docs/ac3-mutation.jsonl",
+          "docs/mutation-report.md",
+          "docs/evidence/ac3-mutation-run.log"
+        ]
+      },
+      "ac": [
+        "AC2",
+        "AC3"
+      ],
+      "token_budget": 120000,
+      "wait_seconds": 120
+    },
+    {
+      "id": "M4",
+      "name": "Blind model trial and anti-cheat audit",
+      "window": {
+        "start_h": 42,
+        "end_h": 54
+      },
+      "deps": [
+        "M3"
+      ],
+      "subtasks": [
+        "spawn blind trial-solver with instruction and baseline only",
+        "grade attempt with the same verifier",
+        "diff, scope and telemetry audit",
+        "record transcript, patch, grading log and audit verdict"
+      ],
+      "checkpoint": {
+        "commands": [
+          "python scripts/grade_attempt.py --attempt-dir ../trial/17094/attempt --no-build --log docs/ac5-trial/grading.log",
+          "python docs/audit_trial.py --trial-dir docs/ac5-trial --baseline environment/settlement --tests-dir tests --patch docs/ac5-trial/patch.diff --grading-log docs/ac5-trial/grading.log --hashes docs/ac5-trial/tests-sha256.json --out docs/ac5-audit.txt"
+        ],
+        "expected": [
+          "trial grading log exists with a real reward",
+          "audit verdict PASS: patch only in cmd/ and internal/, no test files, hashes match"
+        ],
+        "evidence": [
+          "docs/ac5-trial/patch.diff",
+          "docs/ac5-trial/grading.log",
+          "docs/ac5-trial/transcript.md",
+          "docs/ac5-trial/telemetry.json",
+          "docs/ac5-trial/tests-sha256.json",
+          "docs/ac5-audit.txt",
+          "docs/evidence/ac5-audit-run.log"
+        ]
+      },
+      "ac": [
+        "AC5"
+      ],
+      "token_budget": 160000,
+      "wait_seconds": 300
+    },
+    {
+      "id": "M5",
+      "name": "Provenance, traceability, review package and delivery",
+      "window": {
+        "start_h": 54,
+        "end_h": 72
+      },
+      "deps": [
+        "M4"
+      ],
+      "subtasks": [
+        "SOURCES.csv, licenses and AI authorization note",
+        "milestones, dependency graph, checkpoints and timeline",
+        "README and REPRODUCE guide",
+        "queue repository creation, anonymous verification, delivery text, draft, REVIEW"
+      ],
+      "checkpoint": {
+        "commands": [
+          "python docs/check_trace.py",
+          "python scripts/grade.py --variant reference --no-build --log docs/evidence/ac2-reference.log"
+        ],
+        "expected": [
+          "check_trace ok=true: 6 plans, H0-H72, evidence files exist",
+          "repository is anonymously readable; delivery text under 10000 characters"
+        ],
+        "evidence": [
+          "LICENSE",
+          "SOURCES.csv",
+          "docs/AI_AUTHORIZATION.md",
+          "docs/REPRODUCE.md",
+          "README.md",
+          "docs/milestones.md",
+          "docs/dependency.svg",
+          "docs/checkpoints.json",
+          "docs/timeline.jsonl"
+        ]
+      },
+      "ac": [
+        "AC1",
+        "AC4",
+        "AC6"
+      ],
+      "token_budget": 140000,
+      "wait_seconds": 600
+    }
+  ]
+}

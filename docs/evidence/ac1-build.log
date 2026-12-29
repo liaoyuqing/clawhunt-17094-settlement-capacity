@@ -1,0 +1,97 @@
+﻿=== docker build environment ===
+docker : #0 building with "desktop-linux" instance using docker driver
+所在位置 行:1 字符: 325
++ ...  utf8 $log; docker build -t settlement17094-env:local environment 2>& ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (#0 building wit...g docker driver:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile:
+#1 transferring dockerfile: 1.10kB 0.0s done
+#1 DONE 0.3s
+
+#2 [internal] load metadata for docker.io/library/postgres:16-bookworm
+#2 ...
+
+#3 [internal] load metadata for docker.io/library/golang:1.22-bookworm
+#3 DONE 0.6s
+
+#2 [internal] load metadata for docker.io/library/postgres:16-bookworm
+#2 DONE 11.7s
+
+#4 [internal] load .dockerignore
+#4 transferring context:
+#4 transferring context: 2B done
+#4 DONE 0.2s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [go 1/1] FROM docker.io/library/golang:1.22-bookworm@sha256:3d699e4d15d0f8f13c9195c0632a16702b8cbdece2955af1c23b37ae
+5d55a253
+#6 resolve docker.io/library/golang:1.22-bookworm@sha256:3d699e4d15d0f8f13c9195c0632a16702b8cbdece2955af1c23b37ae5d55a2
+53
+#6 resolve docker.io/library/golang:1.22-bookworm@sha256:3d699e4d15d0f8f13c9195c0632a16702b8cbdece2955af1c23b37ae5d55a2
+53 0.7s done
+#6 DONE 0.7s
+
+#7 [stage-1 1/7] FROM docker.io/library/postgres:16-bookworm@sha256:13549a9e842d6c688c77087e518976f54fa998fb961eeb642e9
+f86ff0af27caa
+#7 resolve docker.io/library/postgres:16-bookworm@sha256:13549a9e842d6c688c77087e518976f54fa998fb961eeb642e9f86ff0af27c
+aa
+#7 resolve docker.io/library/postgres:16-bookworm@sha256:13549a9e842d6c688c77087e518976f54fa998fb961eeb642e9f86ff0af27c
+aa 0.7s done
+#7 DONE 0.8s
+
+#5 [internal] load build context
+#5 transferring context: 220.89kB 0.0s done
+#5 DONE 0.2s
+
+#8 [stage-1 2/7] COPY --from=go /usr/local/go /usr/local/go
+#8 CACHED
+
+#9 [stage-1 3/7] RUN apt-get update     && apt-get install -y --no-install-recommends git make python3 ca-certificates 
+procps time     && rm -rf /var/lib/apt/lists/*
+#9 CACHED
+
+#10 [stage-1 4/7] RUN mkdir -p /var/run/postgresql /logs/verifier     && chown postgres:postgres /var/run/postgresql   
+  && su postgres -c "/usr/lib/postgresql/16/bin/initdb -D /var/lib/postgresql/data -A trust -U postgres"     && printf 
+"listen_addresses = ''\nunix_socket_directories = '/var/run/postgresql'\n" >> /var/lib/postgresql/data/postgresql.conf
+#10 CACHED
+
+#11 [stage-1 5/7] WORKDIR /app
+#11 CACHED
+
+#12 [stage-1 6/7] COPY settlement /app
+#12 DONE 0.3s
+
+#13 [stage-1 7/7] RUN go build -o /app/bin/settle ./cmd/settle     && chmod +x /app/scripts/start-db.sh
+#13 DONE 22.7s
+
+#14 exporting to image
+#14 exporting layers
+#14 exporting layers 7.1s done
+#14 exporting manifest sha256:de279d0f373941caa28bde0efebdfb9bd82c426e1751eefbc748d7396fa5981a 0.1s done
+#14 exporting config sha256:0a996aec3685fb02f1d83c3beb15563b05d005127c2f00b2a388047ba37d1ff2 0.1s done
+#14 exporting attestation manifest sha256:cfbd852a3b6198d4562421dcfdf89d2a0886ac3e7c09c39beb9bdb1f8ed92e5d 0.1s done
+#14 exporting manifest list sha256:49c6219ed1b506350aa3a0fcee1830b2967059766426527182be2d32f7ab2da2
+#14 exporting manifest list sha256:49c6219ed1b506350aa3a0fcee1830b2967059766426527182be2d32f7ab2da2 0.1s done
+#14 naming to docker.io/library/settlement17094-env:local
+#14 naming to docker.io/library/settlement17094-env:local 0.0s done
+#14 unpacking to docker.io/library/settlement17094-env:local
+#14 unpacking to docker.io/library/settlement17094-env:local 1.1s done
+#14 DONE 8.9s
+
+View build details: docker-desktop://dashboard/build/desktop-linux/desktop-linux/k558p6wkfgeov6syl5814ru0f
+BUILD_EXIT=0
+=== container tool versions and baseline compile ===
+go version go1.22.12 linux/amd64
+postgres (PostgreSQL) 16.16 (Debian 16.16-1.pgdg12+1)
+Python 3.11.2
+STARTER_BUILD_OK
+BINARY_BUILD_OK
+CONTAINER_EXIT=0
+=== python compile ===
+PY_COMPILE_EXIT=0

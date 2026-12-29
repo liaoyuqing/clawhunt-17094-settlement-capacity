@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="660" viewBox="0 0 680 660">
+<defs><marker id="a" markerWidth="10" markerHeight="8" refX="8" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 z" fill="#3b5b92"/></marker></defs>
+<rect width="680" height="660" fill="#ffffff"/>
+<text x="60" y="26" font-family="Arial" font-size="17" font-weight="bold" fill="#1c2b45">Settlement task plan: M0 to M5 over a 72 hour horizon</text>
+<g><rect x="60" y="40" width="520" height="56" rx="8" fill="#eef3fb" stroke="#3b5b92"/><text x="80" y="74" font-family="Arial" font-size="15" fill="#1c2b45">M0 Recon, specification and reproducible skeleton (H0-H6)</text></g><line x1="320" y1="96" x2="320" y2="135" stroke="#3b5b92" stroke-width="2" marker-end="url(#a)"/>
+<g><rect x="60" y="135" width="520" height="56" rx="8" fill="#eef3fb" stroke="#3b5b92"/><text x="80" y="169" font-family="Arial" font-size="15" fill="#1c2b45">M1 Correct settlement semantics and Merkle oracle (H6-H18)</text></g><line x1="320" y1="191" x2="320" y2="230" stroke="#3b5b92" stroke-width="2" marker-end="url(#a)"/>
+<g><rect x="60" y="230" width="520" height="56" rx="8" fill="#eef3fb" stroke="#3b5b92"/><text x="80" y="264" font-family="Arial" font-size="15" fill="#1c2b45">M2 PostgreSQL batched persistence and capacity (H18-H30)</text></g><line x1="320" y1="286" x2="320" y2="325" stroke="#3b5b92" stroke-width="2" marker-end="url(#a)"/>
+<g><rect x="60" y="325" width="520" height="56" rx="8" fill="#eef3fb" stroke="#3b5b92"/><text x="80" y="359" font-family="Arial" font-size="15" fill="#1c2b45">M3 Hidden grading suite and mutation testing (H30-H42)</text></g><line x1="320" y1="381" x2="320" y2="420" stroke="#3b5b92" stroke-width="2" marker-end="url(#a)"/>
+<g><rect x="60" y="420" width="520" height="56" rx="8" fill="#eef3fb" stroke="#3b5b92"/><text x="80" y="454" font-family="Arial" font-size="15" fill="#1c2b45">M4 Blind model trial and anti-cheat audit (H42-H54)</text></g><line x1="320" y1="476" x2="320" y2="515" stroke="#3b5b92" stroke-width="2" marker-end="url(#a)"/>
+<g><rect x="60" y="515" width="520" height="56" rx="8" fill="#eef3fb" stroke="#3b5b92"/><text x="80" y="549" font-family="Arial" font-size="15" fill="#1c2b45">M5 Provenance, traceability, review package and delivery (H54-H72)</text></g>
+<text x="60" y="632" font-family="Arial" font-size="12" fill="#44556f">Chain M0 -&gt; M1 -&gt; M2 -&gt; M3 -&gt; M4 -&gt; M5; each milestone lists its checkpoint in docs/checkpoints.json</text>
+</svg>

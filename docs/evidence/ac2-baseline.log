@@ -1,0 +1,34 @@
+PASS test_01_build (2.9s)
+FAIL test_02_netting_fee_conservation: AssertionError: stdout summaries differ
+expected=[{"batch_id": "b1", "merkle_root": "d6da6c3fc618800d443c517a9e600bd66d71151fc6d0bf9d22d5ef8bdaa537be", "tx_count": 4, "applied": 4, "rejected": 0, "duplicate_batch": false}]
+actual=[{"batch_id": "b1", "merkle_root": "", "tx_count": 4, "applied": 4, "rejected": 0, "duplicate_batch": false}]
+FAIL test_03_integer_boundaries: AssertionError: stdout summaries differ
+expected=[{"batch_id": "b1", "merkle_root": "0d10e0f5cc07c691476ce66685a72f882defc706c0305d607ec72d587726fad9", "tx_count": 9, "applied": 3, "rejected": 6, "duplicate_batch": false}]
+actual=[{"batch_id": "b1", "merkle_root": "", "tx_count": 9, "applied": 3, "rejected": 6, "duplicate_batch": false}]
+FAIL test_04_nonce_sequencing: AssertionError: stdout summaries differ
+expected=[{"batch_id": "b1", "merkle_root": "8cbc271c9afcd8b4f83c93a9a701b0ab77af9a0d0299be218f911785008aba6d", "tx_count": 8, "applied": 4, "rejected": 4, "duplicate_batch": false}, {"batch_id": "b2", "merkle_root": "aaf8fb306d7350a1081b88a12818d9ae0bf1c9d9f09a6f78d0f64754b4bc6718", "tx_count": 3, "applied": 3, "rejected": 0, "duplicate_batch": false}]
+actual=[{"batch_id": "b1", "merkle_root": "", "tx_count": 8, "applied": 8, "rejected": 0, "duplicate_batch": false}, {"batch_id": "b2", "merkle_root": "", "tx_count": 3, "applied": 3, "rejected": 0, "duplicate_batch": false}]
+FAIL test_05_assets_and_invalid: AssertionError: stdout summaries differ
+expected=[{"batch_id": "b1", "merkle_root": "faa930ef57b8bfccbcb49e5707f3060f6280cefe0a59125cae20666456d29267", "tx_count": 7, "applied": 3, "rejected": 4, "duplicate_batch": false}]
+actual=[{"batch_id": "b1", "merkle_root": "", "tx_count": 7, "applied": 5, "rejected": 2, "duplicate_batch": false}]
+FAIL test_06_freeze_sources: AssertionError: stdout summaries differ
+expected=[{"batch_id": "b1", "merkle_root": "b56ec472d6f3bca771c33504120a2f16a35c4365eef097704e368220edd806ba", "tx_count": 6, "applied": 1, "rejected": 5, "duplicate_batch": false}, {"batch_id": "b2", "merkle_root": "cb6e759712ad0ede11f80a92e76a88247d880e6340152f81838791bfcb5043c8", "tx_count": 3, "applied": 1, "rejected": 2, "duplicate_batch": false}]
+actual=[{"batch_id": "b1", "merkle_root": "", "tx_count": 6, "applied": 6, "rejected": 0, "duplicate_batch": false}, {"batch_id": "b2", "merkle_root": "", "tx_count": 3, "applied": 3, "rejected": 0, "duplicate_batch": false}]
+FAIL test_07_batch_idempotency: AssertionError: settle exited 1: error: batch b1: pq: duplicate key value violates unique constraint "batches_pkey"
+FAIL test_08_merkle_anchor: AssertionError: stdout summaries differ
+expected=[{"batch_id": "m1", "merkle_root": "4f3def3c94524f00957f975f33523599ccc30b4aac42067f7696cc7377075156", "tx_count": 3, "applied": 2, "rejected": 1, "duplicate_batch": false}, {"batch_id": "m2", "merkle_root": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "tx_count": 0, "applied": 0, "rejected": 0, "duplicate_batch": false}, {"batch_id": "m3", "merkle_root": "2c65fa970f92a48462ecadd324d3ecf0b7c275a927cc00f8853171085480c852", "tx_count": 2, "applied": 1, "rejected": 1, "duplicate_batch": false}]
+actual=[{"batch_id": "m1", "merkle_root": "", "tx_count": 3, "applied": 3, "rejected": 0, "duplicate_batch": false}, {"batch_id": "m2", "merkle_root": "", "tx_count": 0, "applied": 0, "rejected": 0, "duplicate_batch": false}, {"batch_id": "m3", "merkle_root": "", "tx_count": 2, "applied": 2, "rejected": 0, "duplicate_batch": false}]
+FAIL test_09_receipts_complete_ordered: AssertionError: settle exited 1: error: batch r1: pq: duplicate key value violates unique constraint "batches_pkey"
+FAIL test_10_status_priority: AssertionError: stdout summaries differ
+expected=[{"batch_id": "p1", "merkle_root": "02a11c0581fde254e6fa087103aedf3064e5b7be86c2480316232e253770590a", "tx_count": 8, "applied": 1, "rejected": 7, "duplicate_batch": false}]
+actual=[{"batch_id": "p1", "merkle_root": "", "tx_count": 8, "applied": 4, "rejected": 4, "duplicate_batch": false}]
+FAIL test_11_capacity_100k: TimeoutExpired: Command '['/tmp/settlement-verify/settle', 'seed', '-accounts', '50000', '-balance', '1000000']' timed out after 110.0 seconds
+GRADE passed=1 failed=10 total=11 reward=0
+verifier_exit=1
+
+=== grading summary ===
+variant=baseline
+verifier_exit=1
+reward=0
+counts=passed=1 failed=10 total=11
+elapsed_seconds=124.9

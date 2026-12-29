@@ -1,0 +1,57 @@
+{
+  "trial_id": "17094-blind-trial-1",
+  "problem_id": 17094,
+  "order": "B4 performance and capacity engineering - blockchain settlement - expert #08081",
+  "solver": "trial-solver (independent blind subagent, deepseek-v4.1-flash, separate context)",
+  "started_at": "2026-12-29T13:47:00Z",
+  "finished_at": "2026-12-29T14:18:24.979Z",
+  "time_box_minutes": 45,
+  "inputs_given": [
+    "trial/17094/instruction.md",
+    "trial/17094/attempt (baseline copy)"
+  ],
+  "instruction_sha256": "3787cc82d4623e2104577a7d7f3e3773e985152ee54c55c40a88167266d55ff2",
+  "patch_sha256": "6126d2d52435ce4bf33e2bdcf05f90634440feeeee2cfa7655e0edc4da3e9326",
+  "patch_file": "docs/ac5-trial/patch.diff",
+  "changed_files": [
+    "internal/settle/engine.go",
+    "internal/store/pg.go"
+  ],
+  "attempt_files_copied": [
+    "cmd",
+    "internal",
+    "go.mod",
+    "go.sum",
+    "vendor",
+    "scripts",
+    "README.md"
+  ],
+  "tokens": null,
+  "tokens_note": "The DSH subagent harness does not expose per-turn token counts to this delivery session; no token number is fabricated. The solver's own self-test counts (31 cases, 0 failures) and wall-clock times are recorded in transcript.md and trial-notes.md.",
+  "solver_self_report": {
+    "go_build": "pass",
+    "go_vet": "pass",
+    "oracle_cases": 31,
+    "oracle_failures": 0,
+    "statuses_covered": 9,
+    "capacity_self_measured": {
+      "seed_seconds_max": 8.82,
+      "settle_100k_seconds_max": 13.86,
+      "peak_rss_mb_approx": 150,
+      "xact_commit_delta": 6
+    }
+  },
+  "grading_log": "docs/ac5-trial/grading.log",
+  "tests_sha256_manifest": "docs/ac5-trial/tests-sha256.json",
+  "hidden_grading": {
+    "passed": 11,
+    "failed": 0,
+    "total": 11,
+    "reward": 1,
+    "seed_seconds": 7.4,
+    "settle_seconds": 15.2,
+    "settle_commits": 6,
+    "peak_rss_mb": 163.9,
+    "verifier_exit": 0
+  }
+}

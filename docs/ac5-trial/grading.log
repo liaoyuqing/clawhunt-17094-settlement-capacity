@@ -1,0 +1,21 @@
+PASS test_01_build (6.1s)
+PASS test_02_netting_fee_conservation (1.2s)
+PASS test_03_integer_boundaries (2.3s)
+PASS test_04_nonce_sequencing (1.2s)
+PASS test_05_assets_and_invalid (3.2s)
+PASS test_06_freeze_sources (2.2s)
+PASS test_07_batch_idempotency (2.5s)
+PASS test_08_merkle_anchor (4.1s)
+PASS test_09_receipts_complete_ordered (1.7s)
+PASS test_10_status_priority (1.4s)
+CAPACITY_METRICS seed_seconds=7.4 settle_seconds=15.2 settle_commits=6 peak_rss_mb=163.9 applied=93825 statuses={"ACCOUNT_FROZEN": 1500, "APPLIED": 93825, "DUPLICATE_TX": 1957, "INSUFFICIENT_FUNDS": 488, "INVALID_TX": 3, "NONCE_GAP": 1506, "NONCE_REPLAY": 530, "UNKNOWN_ACCOUNT": 191}
+PASS test_11_capacity_100k (32.9s)
+GRADE passed=11 failed=0 total=11 reward=1
+verifier_exit=0
+
+=== grading summary ===
+variant=attempt
+verifier_exit=0
+reward=1
+counts=passed=11 failed=0 total=11
+elapsed_seconds=65.0

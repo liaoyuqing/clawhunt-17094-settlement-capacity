@@ -1,0 +1,16 @@
+REQUIREMENT.md
+session-id.txt
+REVIEW.md
+REVIEW-ROUND-*.md
+BLOCKER.md
+HANDOFF.md
+assets.json
+draft-result.json
+clean/
+trial/
+docs/mutants/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+*.log.tmp
